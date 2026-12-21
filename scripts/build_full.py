@@ -375,6 +375,19 @@ payloads.append((0x440D,0x4417,
                  title_tag_data+b'\x50'*(title_tag_cap-len(title_tag_data)),
                  'title_tag'))
 
+# Battle command menu: move the right-column cursor from x=15 to x=12 so that
+# it sits in the gap between 战斗/精灵 and 背包/逃跑.  The labels themselves are
+# separated by the one-tile skip in CN_CGLYPH.
+if rom[0x3CFF7:0x3CFFA] != bytes([0xEA,0xC7,0xC4]):
+    raise SystemExit('unexpected battle menu cursor clear #1')
+if rom[0x3CFFA:0x3CFFD] != bytes([0xEA,0xEF,0xC4]):
+    raise SystemExit('unexpected battle menu cursor clear #2')
+if rom[0x3D03C:0x3D03E] != bytes([0x06,0x0F]):
+    raise SystemExit('unexpected battle menu cursor X')
+payloads.append((0x3CFF8,0x3CFFA,bytes([0xC4,0xC4]),'battle_cursor_clear_top'))
+payloads.append((0x3CFFB,0x3CFFD,bytes([0xEC,0xC4]),'battle_cursor_clear_bottom'))
+payloads.append((0x3D03D,0x3D03E,bytes([0x0C]),'battle_cursor_right_x'))
+
 # Report accidental overlap between payload ranges.  The build order is
 # significant, so overlapping patches would silently clobber one another.
 ordered=sorted(payloads,key=lambda z:z[0])

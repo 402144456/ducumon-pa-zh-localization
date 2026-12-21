@@ -300,6 +300,31 @@ CN_CHAR:
     jp CN_GLYPH
 
 CN_CGLYPH:
+    ; The normal battle menu (text box ID $0B) prints its first row as
+    ; "战斗精灵" from row 14, col 10.  Leave one blank tile before "精" so
+    ; the four commands read as distinct options, aligned with the second
+    ; row "背包 逃跑":
+    ;       战斗 精灵
+    ;       背包 逃跑
+    ; The right-column cursor is moved to this gap in build_full.py.
+    ldh a, [rSVBK]
+    push af
+    ld a, 1
+    ldh [rSVBK], a
+    ld a, [$D128]             ; wTextBoxID
+    cp $0B                    ; BATTLE_MENU_TEMPLATE
+    jr nz, .battle_gap_done
+    ld a, h
+    cp $C4
+    jr nz, .battle_gap_done
+    ld a, l
+    cp $C4                    ; row 14, column 12: start of "精"
+    jr nz, .battle_gap_done
+    call CN_CLEAR_BOX_ATTRS   ; drop stale bank-1 attrs (cursor uses tile $ED)
+    inc hl                    ; skip the cell, leaving it blank
+.battle_gap_done:
+    pop af
+    ldh [rSVBK], a
     push de
     push hl
     push bc

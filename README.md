@@ -8,7 +8,7 @@
 | 源 ROM | `Ducumon PA Normal v1d0d2.gbc`（本地副本 `source.gbc`，1,048,576 字节） |
 | 源 ROM SHA-256 | `658060A75DA3C62DAB223920F926265BB1BA54783FDBA9FF68F63874876ADFC0` |
 | 最终 ROM | `Ducumon PA Normal v1d0d2_CHS.gbc`（1,048,576 字节） |
-| 最终 ROM SHA-256 | `12D60F795E10DEDE83602C4F71462F2A148277DFCBC9518858B3332983CF8CBA` |
+| 最终 ROM SHA-256 | `A3FA99C6C436615E42B5FCFBC2652C496AA05154376308950EDF92B28A9ED380` |
 | 平台 / 模式 | Game Boy Color（CGB 特性）；GB/GBC |
 | 验证 | PyBoy（GBC 模式）回归；未连接实体掌机 |
 
@@ -31,7 +31,7 @@
 运行时字库与构建规模（最终构建）：
 
 - 正常 16×16 字库：1,920 字；紧凑 8×8 字库：740 字
-- 文本/数据 payload：3,964 段
+- 文本/数据 payload：3,967 段
 - 字形容量：2,822；最大字形 ID：2,788
 - 正常字库、紧凑字库、payload 全部无溢出；无 UI 编码失败
 
@@ -79,7 +79,7 @@ python -X utf8 scripts/build_full.py
 ```text
 prompt-block overflows 0
 blocks4 overflows 0
-normal glyph chars 1920 compact chars 740 payloads 3964
+normal glyph chars 1920 compact chars 740 payloads 3967
 new-block payload overflows 0
 glyph capacity 2822 max glyph id 2788
 wrote ...\Ducumon PA Normal v1d0d2_CHS.gbc 1048576
@@ -129,7 +129,15 @@ wrote ...\Ducumon PA Normal v1d0d2_CHS.gbc 1048576
 10. **构建清理与完整性检查**
     - 移除临时调试环境变量和逐字输出；
     - 增加 payload 实际内容范围重叠检查；
-    - 清理前后最终 ROM SHA-256 一致，确认调试代码移除不影响产物。
+    - 清理前后 ROM 的 SHA-256 一致，确认调试代码移除本身不改变产物。
+
+11. **战斗指令菜单四个选项分列**
+    - 现象：第一行“战斗精灵”连在一起，右列光标仍按原版 `col15` 放置，看起来不像四个独立选项。
+    - 根因：中文用 8px 紧凑字形后，每个双字选项只占 2 个 tile 宽度，“战斗”和“精灵”之间没有留白；右列光标坐标仍是英文版的文字起始坐标。
+    - 修复：
+      - `CN_CGLYPH` 在 `wTextBoxID = $0B`（战斗菜单）且目标单元格为第 14 行第 12 列时，先调用 `CN_CLEAR_BOX_ATTRS` 清掉该格的 bank1 属性，再跳过一格，让第一行显示为 `战斗 精灵`；第二行本来就有空格，仍为 `背包 逃跑`。
+      - 将战斗菜单右列光标的清除坐标从 `col15` 改为 `col12`（两处清除地址），并把设置右列光标的 X 坐标从 `0x0F` 改为 `0x0C`；框选右列时箭头正好落在列间空位。
+    - 验证：初始战斗菜单和二次打开（包括带旧字形属性的状态）都显示四个独立选项；上下左右光标位置正确；`战斗`、`背包`、`精灵`、`逃跑` 四个命令可分别进入招式菜单、背包、宝可梦菜单和逃跑提示。
 
 ## 4. 验证
 
@@ -140,6 +148,7 @@ wrote ...\Ducumon PA Normal v1d0d2_CHS.gbc 1048576
 - 标题、主菜单、继续游戏；
 - 新游戏特殊开场三屏、男女选择、Oak 讲话多页分页、名字提示与姓名菜单；
 - 开始菜单、队伍菜单、选项页；
+- 战斗菜单（四个选项分列、四方向光标，以及战斗/背包/精灵/逃跑选择）；
 - 图鉴（数值、分类、身高/体重、两页切换与退出）；
 - 背包（道具名、数量、查看说明）；
 - 状态页；
@@ -160,9 +169,12 @@ wrote ...\Ducumon PA Normal v1d0d2_CHS.gbc 1048576
 
 ![Oak 讲话分页](docs/oak_speech.png)
 
+![战斗菜单：四个选项（左列）](docs/battle_menu.png)
+
+![战斗菜单：右列光标](docs/battle_menu_right.png)
+
 ## 5. 已知限制
 
-- 战斗指令菜单右列光标仍沿用原版列坐标（`col15`），“战斗精灵”下的光标位置略偏；菜单文字和操作正常。
 - `No.`、`HP`、`Lv`、`ID`、`′/″` 等保留为通用符号/缩写；标题 Logo、版本号和 Game Boy 产品名为品牌原文。
 - 验证使用 PyBoy 模拟器，未在实体掌机上验证。
 - 仓库内脚本是方法参考版本；缺少源 ROM、完整翻译数据、字体和本地工具时不能直接重建最终 ROM。
@@ -184,6 +196,8 @@ docs/
   dex_zh.png
   bag_desc.png
   oak_speech.png
+  battle_menu.png
+  battle_menu_right.png
 ```
 
 ## 7. 复现所需材料（未随仓库提供）
