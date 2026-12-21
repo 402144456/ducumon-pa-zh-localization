@@ -388,6 +388,70 @@ payloads.append((0x3CFF8,0x3CFFA,bytes([0xC4,0xC4]),'battle_cursor_clear_top'))
 payloads.append((0x3CFFB,0x3CFFD,bytes([0xEC,0xC4]),'battle_cursor_clear_bottom'))
 payloads.append((0x3D03D,0x3D03E,bytes([0x0C]),'battle_cursor_right_x'))
 
+# Battle stat names (StatModTextStrings) and vitamin stat names
+# (VitaminStats).  Both tables are @-delimited and scanned with the terminator,
+# so use compact glyphs (after the $50-reservation in GlyphStore) and keep
+# exactly one terminator per entry.  The unused tail is filled with spaces,
+# which cannot be mistaken for additional table entries.
+def compact_stat_table(strings):
+    for s in strings:
+        gs.add_compact_text(s)
+    return b''.join(encode_compact_text(gs,s)+b'\x50' for s in strings)
+
+battle_stat_names=['攻击','防御','速度','特攻','命中率','闪避率']
+battle_stat_tbl=compact_stat_table(battle_stat_names)
+battle_stat_cap=0x3F8FD-0x3F8CF
+if len(battle_stat_tbl)>battle_stat_cap:
+    raise SystemExit(f'battle stat names too long: {len(battle_stat_tbl)}>{battle_stat_cap}')
+payloads.append((0x3F8CF,0x3F8FD,
+                 battle_stat_tbl+b'\x7f'*(battle_stat_cap-len(battle_stat_tbl)),
+                 'battle_stat_names'))
+
+# Pokedex labels and Info/Cry/Area/Quit menu.  The old strings occupied a
+# shared 42-byte block; repack it and update the three pointers that do not
+# stay at the old starts.
+for s in ('见','有','战斗图鉴','信息','叫声','分布','退出'):
+    gs.add_compact_text(s)
+dex_label_seen=encode_compact_text(gs,'见')+b'\x50'
+dex_label_own=encode_compact_text(gs,'有')+b'\x50'
+dex_label_title=encode_compact_text(gs,'战斗图鉴')+b'\x50'
+dex_label_menu=encode_compact_text(gs,'信息<NEXT>叫声<NEXT>分布<NEXT>退出')+b'\x50'
+dex_label_blob=dex_label_seen+dex_label_own+dex_label_title+dex_label_menu
+dex_label_cap=0x402CC-0x402A2
+if len(dex_label_blob)>dex_label_cap:
+    raise SystemExit(f'Pokedex labels too long: {len(dex_label_blob)}>{dex_label_cap}')
+payloads.append((0x402A2,0x402CC,
+                 dex_label_blob+b'\x7f'*(dex_label_cap-len(dex_label_blob)),
+                 'dex_ui_labels'))
+if rom[0x40169:0x4016B] != bytes([0xA7,0x42]):
+    raise SystemExit('unexpected Pokedex Own pointer')
+if rom[0x40172:0x40174] != bytes([0xAB,0x42]):
+    raise SystemExit('unexpected Pokedex title pointer')
+if rom[0x4017B:0x4017D] != bytes([0xB9,0x42]):
+    raise SystemExit('unexpected Pokedex menu pointer')
+payloads.append((0x40169,0x4016B,bytes([0xA5,0x42]),'dex_ui_own_ptr'))
+payloads.append((0x40172,0x40174,bytes([0xA8,0x42]),'dex_ui_title_ptr'))
+payloads.append((0x4017B,0x4017D,bytes([0xB1,0x42]),'dex_ui_menu_ptr'))
+
+# Battle send-out phrase "Go! ".  The original far string is "Go! @" at
+# 0x89EFE.  The five-byte slot holds four characters plus its own
+# terminator; "出发" plus @ is exactly five bytes and keeps the following
+# text-end byte in place.
+gs.add_compact_text('出发')
+go_text=encode_compact_text(gs,'出发')+b'\x50'
+if len(go_text)!=5 or go_text.count(0x50)!=1 or go_text[-1]!=0x50:
+    raise SystemExit(f'unexpected encoded Go text: {go_text.hex()}')
+if rom[0x89F03]!=0x50:
+    raise SystemExit('unexpected Go text terminator')
+payloads.append((0x89EFE,0x89F03,go_text,'battle_go_text'))
+
+# Built-in "<TARGET>" prefix for the enemy side (ROM0 home text).
+# The target's actual nickname follows immediately, so leave this English
+# prefix empty instead of printing "Enemy " in battle messages.
+if rom[0x199B:0x19A2] != bytes.fromhex('84ada4acb87f50'):
+    raise SystemExit('unexpected EnemyText bytes')
+payloads.append((0x199B,0x19A2,b'\x50'+b'\x1E'*6,'empty_enemy_prefix'))
+
 # Report accidental overlap between payload ranges.  The build order is
 # significant, so overlapping patches would silently clobber one another.
 ordered=sorted(payloads,key=lambda z:z[0])

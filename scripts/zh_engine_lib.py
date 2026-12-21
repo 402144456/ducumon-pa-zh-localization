@@ -33,7 +33,7 @@ def apply_engine(rom):
     hook = eng[0x3ED1:0x4000]
     rom[0x3ED1:0x3ED1+len(hook)] = hook
     # Small ROM0 code caves: new-text-block row shift and <LINE> handling.
-    for addr, length in ((0x0028, 0x08), (0x0068, 0x08), (0x0070, 0x0D), (0x0080, 0x20), (0x00A6, 0x06), (0x11C8, 0x08), (0x11D0, 0x0F)):
+    for addr, length in ((0x0028, 0x08), (0x0068, 0x08), (0x0070, 0x0D), (0x0080, 0x20), (0x00A0, 0x1D), (0x11C8, 0x08), (0x11D0, 0x0F)):
         if any(rom[addr:addr+length]):
             raise ValueError(f'ROM0 cave at {addr:#06x} is not empty')
         rom[addr:addr+length] = eng[addr:addr+length]
@@ -46,6 +46,11 @@ def apply_engine(rom):
     # hook default char write
     a_ascii = syms['CN_ASCII_TRAMP'][1]
     rom[0x190D:0x1911] = bytes([0xC3, a_ascii & 0xFF, a_ascii >> 8, 0x00])
+    # Wrap the Pokedex description print: repair the already-drawn Info panel
+    # before $1A69 prints the description.
+    if rom[0x40427:0x4042A] != bytes([0xCD, 0x69, 0x1A]):
+        raise ValueError('unexpected Pokedex description call bytes')
+    rom[0x40427:0x4042A] = bytes([0xCD, 0xA6, 0x00])
     # Text scrolling shifts wTileMap rows 14-16 up one row.  Shift the glyph
     # markers with the tilemap so their bank-1 attributes stay attached.
     if rom[0x1A41:0x1A44] != bytes([0x21, 0xB8, 0xC4]):
@@ -230,6 +235,11 @@ class GlyphStore:
         s=s.replace('　',' ')
         for ch in s:
             if ch==' ' or ch in ASCII or ch in self.compact_map: continue
+            # Compact glyph ids are emitted as <prefix>,<low byte>.  The game
+            # scans several name/stat tables for the $50 string terminator, so
+            # never let a real compact glyph use $50 as its low byte.
+            if (len(self.compact) & 0xFF) == 0x50:
+                self.compact.append(None)
             self.compact_map[ch]=COMPACT_BASE+len(self.compact); self.compact.append(ch)
     def encode_char(self,ch):
         if ch in self.map:
@@ -269,8 +279,11 @@ class GlyphStore:
         if 128+len(self.chars)>COMPACT_BASE:
             raise ValueError('normal glyphs overlap compact base')
         for i,ch in enumerate(self.compact):
-            g=fusion8_glyph(ch)
-            if g is None: raise ValueError('missing fusion8 glyph '+ch)
+            if ch is None:
+                g=b'\0'*32
+            else:
+                g=fusion8_glyph(ch)
+                if g is None: raise ValueError('missing fusion8 glyph '+ch)
             bank,base,off=segment_for_id(COMPACT_BASE+i)
             fo=bank*0x4000+(base-0x4000)+off
             rom[fo:fo+32]=g+b'\0'*(32-len(g))

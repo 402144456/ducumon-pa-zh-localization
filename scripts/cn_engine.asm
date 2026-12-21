@@ -16,6 +16,7 @@ DEF CURSOR EQU $D900       ; 1 byte
 DEF NEXT_CN EQU $D901      ; next free tile for Chinese glyphs (grows up by 4)
 DEF CACHE_FLAG EQU $D902   ; 1 byte
 DEF NEXT_ASCII EQU $D903   ; next free tile for ASCII glyphs (grows down by 1)
+DEF CACHE_STALE EQU $D904  ; 1 = completed message keeps its glyph tiles until the next textbox clear
 DEF COMPACT_MODE EQU $D905 ; 0=auto, 1=compact 8px, 2=normal 16px
 DEF GLYPH_TYPE EQU $D906   ; 0=1-tile glyph, 1=4-tile 16x16 glyph
 DEF BOX_CLEAR_FLAG EQU $D907 ; 1 = clear the textbox attrs/markers before the next glyph
@@ -26,6 +27,12 @@ DEF CN_ATTR_PTR EQU $D8F8  ; temporary window-attr map pointer
 DEF CN_CHUNK_COUNT EQU $D8FA ; temporary chunk counter
 DEF CN_CHUNK_DATA EQU $D8FB ; temporary candidate bits
 DEF CN_TMP_MASK EQU $D8FC  ; temporary bit mask
+DEF CN_USED_TILES EQU CN_TOP_PENDING ; 16-byte tile-use bitmap during cache keep
+DEF CN_USED_MAX_COMPACT EQU CN_TOP_PENDING+16
+DEF CN_USED_MIN_NORMAL EQU CN_TOP_PENDING+17
+DEF CN_USED_REMAIN EQU CN_TOP_PENDING+18
+DEF CN_USED_KEPT EQU CN_TOP_PENDING+19
+DEF CN_USED_TMP_TILE EQU CN_TOP_PENDING+20
 DEF COMPACT_BASE EQU 1792
 DEF FONT_RESTORE_BANK EQU $30
 DEF TITLE_RESTORE_ADDR EQU $749A
@@ -258,8 +265,10 @@ CN_CACHE_RESET:
     ld a, $A5
     ld [CACHE_FLAG], a
     xor a
+    ld [CACHE_STALE], a
     ld [COMPACT_MODE], a
     ret
+
 
 CN_CHAR:
     cp $C8
@@ -467,21 +476,10 @@ CN_ASCII:
 ; Inputs: BC = glyph id (0-127 ASCII, >=128 Chinese), HL = tilemap dest, DE = text ptr.
 ; Stack on entry: saved original ROM bank (AF).
 CN_GLYPH:
-    ; The Pokedex description starts at row 11, col 1.  The height/weight
-    ; numbers were printed earlier with the CGB pokedex font in VRAM bank1,
-    ; which dynamic Chinese glyph tiles reuse.  Switch the numeric cells to
-    ; the stock bank0 font just before the first description glyph is drawn.
-    ld a, h
-    cp $C4
-    jr nz, .not_dex_desc
-    ld a, l
-    cp $7D
-    jr nz, .not_dex_desc
-    ld a, [$C443]             ; pokedex number marker (№) at row 8, col 3
-    cp $74
-    jr nz, .not_dex_desc
-    call CN_FIX_DEX_ATTRS
-.not_dex_desc:
+    ; The Pokedex height/weight attributes are repaired after the description
+    ; text has finished, from CN_DEX_INFO_AFTER_TEXT_HOOK.  Do not run that
+    ; repair from this glyph draw path: its VBlank waits run on the text
+    ; engine's return stack.
     ; Standard dialogue starts at row 14; our 16px glyphs need to start one
     ; row higher so two lines fit inside the text box.
     ld a, h
@@ -886,7 +884,7 @@ CN_PAGE:
     call CN_CLEAR_BOX_ATTRS
     ld a, 2
     ldh [rSVBK], a
-    call CN_CACHE_RESET
+    call CN_CACHE_RESET_KEEP_TOP
     ld a, 1
     ldh [rSVBK], a
     pop bc                   ; original bank
@@ -906,8 +904,8 @@ CN_DONE:
     push hl
     ld a, 2
     ldh [rSVBK], a
-    call CN_CACHE_RESET
     ld a, 1
+    ld [CACHE_STALE], a
     ld [BOX_CLEAR_FLAG], a
     ldh [rSVBK], a
     pop hl
@@ -926,8 +924,8 @@ CN_PROMPT:
     push hl
     ld a, 2
     ldh [rSVBK], a
-    call CN_CACHE_RESET
     ld a, 1
+    ld [CACHE_STALE], a
     ld [BOX_CLEAR_FLAG], a
     ldh [rSVBK], a
     pop hl
@@ -946,7 +944,7 @@ CN_DEXEND:
     push hl
     ld a, 2
     ldh [rSVBK], a
-    call CN_CACHE_RESET
+    call CN_CACHE_RESET_KEEP_TOP
     ld a, 1
     ld [BOX_CLEAR_FLAG], a
     ldh [rSVBK], a
@@ -961,12 +959,39 @@ CN_DEXEND:
 ; Dynamic 16x16 Chinese glyph tiles for the description reuse that bank and
 ; the same tile-ID range, replacing the digit bitmaps.  Send only the numeric
 ; cells to the stock bank0 font; the Ht/Wt labels and the unit glyphs stay in
-; bank1, below the dynamic glyph tile range.  Preserves AF, BC, DE, HL, rVBK.
+; bank1, below the dynamic glyph tile range.  Called from the ROM0 hook after
+; the description text has finished.  Preserves AF, BC, DE, HL, rSVBK, rVBK.
 CN_FIX_DEX_ATTRS:
     push af
     push bc
     push de
     push hl
+    ; Drop stale top-screen glyph markers left by the previous Pokedex panel
+    ; (sprite and stock-number cells), then make sure the height/weight number
+    ; cells are never marked as Chinese glyph cells.
+    ldh a, [rSVBK]
+    ld c, a                    ; keep the callers' WRAM bank in C (BC is preserved)
+    ld a, 2
+    ldh [rSVBK], a
+    call CN_PRUNE_TOP_MARKERS
+    ld hl, GLYPH_MAP + 25       ; row 6, cols 12-15 (height digits)
+    ld a, [hl]
+    and $0F
+    ld [hl], a
+    ld hl, GLYPH_MAP + 26       ; row 6, col 16
+    ld a, [hl]
+    and $FE
+    ld [hl], a
+    ld hl, GLYPH_MAP + 33       ; row 8, cols 11-15 (weight digits)
+    ld a, [hl]
+    and $07
+    ld [hl], a
+    ld hl, GLYPH_MAP + 34       ; row 8, col 16 (keep col 17 unit marker)
+    ld a, [hl]
+    and $FE
+    ld [hl], a
+    ld a, c
+    ldh [rSVBK], a
     ldh a, [rVBK]
     push af
     call CN_WAIT_VBLANK
@@ -1074,7 +1099,7 @@ CN_CHECK_BOX_CLEAR:
     call CN_CLEAR_BOX_ATTRS
     xor a
     ld [BOX_CLEAR_FLAG], a
-    jr .skip
+    jr .maybe_reset_cache
 .not_bottom:
     ; A menu glyph above the textbox: keep the pending clear only if the old
     ; textbox still has dynamic glyph tiles in its bottom tile buffer.
@@ -1089,6 +1114,11 @@ CN_CHECK_BOX_CLEAR:
     call CN_CLEAR_BOX_ATTRS
     xor a
     ld [BOX_CLEAR_FLAG], a
+.maybe_reset_cache:
+    ld a, [CACHE_STALE]
+    and a
+    jr z, .skip
+    call CN_CACHE_RESET_KEEP_TOP
 .skip:
     pop hl
     pop de
@@ -1593,11 +1623,29 @@ CN_SCROLL_HOOK_ROM0:
 ; The overworld textbox updates window attributes from tile-ID table $D200.
 ; Overlay our per-cell glyph marker bits into its $D500 GDMA source before the
 ; VBlank transfer, then run the original routine exit.
-SECTION "cn_mark_table", ROM0[$00A6]
+SECTION "cn_mark_table", ROM0[$00A0]
 CN_MARK_TABLE:
     dw GLYPH_MAP
     dw GLYPH_MAP + 24
     dw GLYPH_MAP + 48
+
+SECTION "cn_dex_info_after_text_hook", ROM0[$00A6]
+; ShowPokedexDataInternal calls $1A69 to print the description.  Wrap that
+; call so the already-drawn height/weight/sprite panel is repaired just before
+; the description starts; the description then draws normally.  The code at
+; $4427 runs with bank $10 mapped and AF/BC/DE/HL carrying the caller's setup.
+CN_DEX_INFO_AFTER_TEXT_HOOK:
+    push af
+    ld a, $3D
+    ldh [hLoadedROMBank], a
+    ld [$2000], a
+    call CN_FIX_DEX_ATTRS
+    ld a, $10
+    ldh [hLoadedROMBank], a
+    ld [$2000], a
+    pop af
+    call $1A69
+    ret
 
 SECTION "cn_win_attr_overlay", ROMX[$7FCC], BANK[$2C]
 CN_WIN_ATTR_OVERLAY:
@@ -1781,3 +1829,241 @@ CN_SCROLL_HOOK_ATTR_END:
     ld hl, $C4B8
     ld de, $1A44
     jp CN_FINISH_TERM
+
+SECTION "cn_cache_keep", ROMX[$4B00], BANK[$3D]
+
+; Reset the cache without recycling tile bitmaps that are still displayed in
+; the top twelve window rows (battle HUD names, Pokedex labels, menus).
+; Called at textbox/page boundaries while SVBK=2.  The cache entries for those
+; glyphs are compacted to the front, and the allocation cursors are moved past
+; their tiles so newly printed text cannot overwrite what is still on screen.
+CN_CACHE_RESET_KEEP_TOP:
+    push af
+    push bc
+    push de
+    push hl
+    ; Clear the 16-byte bitmap of tile ids $80-$FF used on screen.
+    xor a
+    ld hl, CN_USED_TILES
+    ld b, 16
+.used_clear:
+    ld [hli], a
+    dec b
+    jr nz, .used_clear
+    ld a, $7F
+    ld [CN_USED_MAX_COMPACT], a
+    ld a, $FF
+    ld [CN_USED_MIN_NORMAL], a
+    xor a
+    ld [CN_USED_KEPT], a
+    ; Scan the top marker map and the matching tile-map cells.
+    ld hl, $C3A0
+    ld de, GLYPH_MAP
+    ld b, 12
+.top_row:
+    push bc
+    ld b, $01
+    ld c, 20
+.top_col:
+    ld a, [de]
+    and b
+    jr z, .top_next
+    ld a, [hl]
+    cp $80
+    jr c, .top_next
+    call CN_SET_USED_TILE
+.top_next:
+    inc hl
+    ld a, b
+    rlca
+    ld b, a
+    jr nc, .top_no_de
+    inc de
+.top_no_de:
+    dec c
+    jr nz, .top_col
+    inc de
+    inc de
+    pop bc
+    dec b
+    jr nz, .top_row
+
+    ; Compact the cache, retaining entries whose tile ids are in use above.
+    ld hl, CACHE
+    ld de, CACHE
+    ld a, 48
+    ld [CN_USED_REMAIN], a
+.entry_loop:
+    ld a, [hl]               ; glyph id low
+    ld b, a
+    inc hl
+    ld a, [hl]               ; glyph id high
+    ld c, a
+    inc hl
+    ld a, [hl]               ; tile id
+    ld [CN_USED_TMP_TILE], a
+    inc hl
+    push hl                  ; next source entry
+    ld a, c
+    cp $FF
+    jr z, .entry_done        ; empty slot
+    ld a, [CN_USED_TMP_TILE]
+    call CN_TILE_USED
+    and a
+    jr z, .entry_done        ; no longer displayed
+    ld a, b
+    ld [de], a
+    inc de
+    ld a, c
+    ld [de], a
+    inc de
+    ld a, [CN_USED_TMP_TILE]
+    ld [de], a
+    inc de
+    ; Classify 1-tile (ASCII/compact) versus 4-tile (normal) glyphs.
+    ld a, c
+    or a
+    jr nz, .not_hi0
+    ld a, b
+    cp 128
+    jr c, .class_compact
+    jr .class_normal
+.not_hi0:
+    cp 8
+    jr c, .class_normal
+.class_compact:
+    ld a, [CN_USED_MAX_COMPACT]
+    ld b, a
+    ld a, [CN_USED_TMP_TILE]
+    cp b
+    jr c, .entry_kept_count
+    ld [CN_USED_MAX_COMPACT], a
+    jr .entry_kept_count
+.class_normal:
+    ld a, [CN_USED_MIN_NORMAL]
+    ld b, a
+    ld a, [CN_USED_TMP_TILE]
+    cp b
+    jr nc, .entry_kept_count
+    ld [CN_USED_MIN_NORMAL], a
+.entry_kept_count:
+    ld a, [CN_USED_KEPT]
+    inc a
+    ld [CN_USED_KEPT], a
+.entry_done:
+    pop hl
+    ld a, [CN_USED_REMAIN]
+    dec a
+    ld [CN_USED_REMAIN], a
+    jr nz, .entry_loop
+
+    ; Clear the entries that were not retained.
+    ld a, 48
+    ld b, a
+    ld a, [CN_USED_KEPT]
+    ld c, a
+    ld a, b
+    sub c
+    jr z, .cache_no_clear
+    ld b, a
+.trail_clear:
+    ld a, $FF
+    ld [de], a
+    inc de
+    ld [de], a
+    inc de
+    ld [de], a
+    inc de
+    dec b
+    jr nz, .trail_clear
+.cache_no_clear:
+    ld a, [CN_USED_KEPT]
+    ld [CURSOR], a
+    ld a, [CN_USED_MAX_COMPACT]
+    inc a
+    ld [NEXT_ASCII], a
+    ld a, [CN_USED_MIN_NORMAL]
+    cp $FF
+    jr nz, .store_next_cn
+    xor a
+.store_next_cn:
+    ld [NEXT_CN], a
+    ld a, $A5
+    ld [CACHE_FLAG], a
+    xor a
+    ld [COMPACT_MODE], a
+    ld [CACHE_STALE], a
+    pop hl
+    pop de
+    pop bc
+    pop af
+    ret
+
+; A = tile id ($80-$FF).  Returns A=0 if the tile is not used by a marked
+; top-screen glyph cell, non-zero otherwise.  Preserves BC/DE/HL.
+CN_TILE_USED:
+    push bc
+    push de
+    push hl
+    sub $80
+    ld c, a
+    and $07
+    ld hl, CN_BIT_MASK
+    add a, l
+    ld l, a
+    jr nc, .no_carry1
+    inc h
+.no_carry1:
+    ld b, [hl]
+    ld a, c
+    srl a
+    srl a
+    srl a
+    ld hl, CN_USED_TILES
+    add a, l
+    ld l, a
+    jr nc, .no_carry2
+    inc h
+.no_carry2:
+    ld a, [hl]
+    and b
+    pop hl
+    pop de
+    pop bc
+    ret
+
+; A = tile id ($80-$FF).  Sets the corresponding used-tile bitmap bit.
+; Preserves AF/BC/DE/HL.
+CN_SET_USED_TILE:
+    push af
+    push bc
+    push de
+    push hl
+    sub $80
+    ld c, a
+    and $07
+    ld hl, CN_BIT_MASK
+    add a, l
+    ld l, a
+    jr nc, .no_carry1
+    inc h
+.no_carry1:
+    ld b, [hl]
+    ld a, c
+    srl a
+    srl a
+    srl a
+    ld hl, CN_USED_TILES
+    add a, l
+    ld l, a
+    jr nc, .no_carry2
+    inc h
+.no_carry2:
+    ld a, [hl]
+    or b
+    ld [hl], a
+    pop hl
+    pop de
+    pop bc
+    pop af
+    ret
