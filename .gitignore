@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+*.o
+*.gb
+*.gbc
+*.sym
+*.map
+scripts/font8_top0.png
