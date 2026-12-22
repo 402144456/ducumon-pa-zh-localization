@@ -1600,6 +1600,22 @@ CN_FINISH_TERM:
     push de
     ret
 
+SECTION "cn_dex_cache_invalidate", ROM0[$002F]
+; ShowPokedexDataInternal reloads its font/sprite data on every entry.  Force
+; the glyph cache to be reinitialised before it draws the name/height-weight
+; labels, otherwise a second visit reuses cached glyph tiles whose VRAM
+; contents were overwritten while the screen was away.
+CN_DEX_CACHE_INVALIDATE:
+    push af
+    ld a, 2
+    ldh [rSVBK], a
+    xor a
+    ld [CACHE_FLAG], a
+    ld a, 1
+    ldh [rSVBK], a
+    pop af
+    jp $447E
+
 SECTION "cn_finish_dexend", ROM0[$0068]
 ; Restore the original bank, then resume the game's own <DEXEND> handler while
 ; keeping DE (the current text pointer) intact.
@@ -1744,6 +1760,66 @@ CN_STATUS_ATTR_FIX:
     pop af
     jp $36BF
 CN_STATUS_ATTR_FIX_END:
+
+SECTION "cn_status_cache_invalidate", ROMX[$5E77], BANK[$04]
+; StatusScreen loads its own fonts and sprite tiles before drawing.  Invalidate
+; the glyph cache before that drawing starts so the next glyph draw prunes
+; stale top-screen markers and loads fresh glyph tiles; otherwise the summary
+; screen inherits marker/VRAM-bank corruption from the screen before it.
+CN_STATUS_CACHE_INVALIDATE:
+    push af
+    ld a, 2
+    ldh [rSVBK], a
+    xor a
+    ld [CACHE_FLAG], a
+    ld a, 1
+    ldh [rSVBK], a
+    pop af
+    jp $22AE
+CN_STATUS_CACHE_INVALIDATE_END:
+
+SECTION "cn_status2_attr_fix", ROMX[$5E88], BANK[$04]
+; StatusScreen2 prints the moves/PP panel after the first summary page.  The
+; first PP label can keep VRAM-bank bit 3 from the preceding page, hiding the
+; bold-P tile ($72) while later PP labels display.  Clear that bit on the four
+; PP-label cell pairs (rows 10/12/14/16, columns 11-12) during VBlank.
+CN_STATUS2_ATTR_FIX:
+    push af
+    push bc
+    push de
+    push hl
+    ldh a, [rVBK]
+    push af
+    di
+.wait_vblank:
+    ldh a, [rLY]
+    cp 144
+    jr c, .wait_vblank
+    ld a, 1
+    ldh [rVBK], a
+    ld hl, $9D4B          ; row 10, col 11: first PP label
+    ld b, 4
+.row:
+    ld a, [hl]
+    and $F7
+    ld [hl], a
+    inc hl
+    ld a, [hl]
+    and $F7
+    ld [hl], a
+    ld de, 63
+    add hl, de
+    dec b
+    jr nz, .row
+    pop af
+    ldh [rVBK], a
+    ei
+    pop hl
+    pop de
+    pop bc
+    pop af
+    jp $36BF
+CN_STATUS2_ATTR_FIX_END:
 
 SECTION "cn_scroll_hook_engine", ROMX[$4A00], BANK[$3D]
 ; Called from CN_SCROLL_HOOK_ROM0 with bank $3d mapped and the original ROM

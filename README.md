@@ -8,15 +8,19 @@
 | 源 ROM | `Ducumon PA Normal v1d0d2.gbc`（本地副本 `source.gbc`，1,048,576 字节） |
 | 源 ROM SHA-256 | `658060A75DA3C62DAB223920F926265BB1BA54783FDBA9FF68F63874876ADFC0` |
 | 最终 ROM | `Ducumon PA Normal v1d0d2_CHS.gbc`（1,048,576 字节） |
-| 最终 ROM SHA-256 | `5B64F458A86D2D2D19BF2D78E8C188B02B7AF8FDA1229156EA811CB5AA5EE5DA` |
+| 最终 ROM SHA-256 | `7969CAF9DE12BDAA0CADD7ED46818912A0276ED3407CE204DA4A09E6F7F5508B` |
 | 平台 / 模式 | Game Boy Color（CGB 特性）；GB/GBC |
 | 验证 | PyBoy（GBC 模式）回归；未连接实体掌机 |
 | 兼容性提示 | ROM 启动警告：原版 VBA 会白屏；电脑请用 Gambatte、BGB 或 VBA-M，手机正常 |
 
-> 本仓库**不含游戏本体、ROM 和完整翻译文本**，只记录方法、工具脚本和验证结果。
+> 本仓库**不含游戏本体、ROM 和完整翻译文本**，只记录方法、工具脚本、验证结果，以及一份基于原存档生成的全物种存档。
 > 游戏及相关素材版权归各自权利人所有。
 
 > **本轮更新摘要**
+> - 新增全 208 种宝可梦的 4 级闪光存档（PC 盒 1-11，原队伍保留，图鉴全见/全有）：`saves/Ducumon_PA_Normal_v1d0d2_CHS_AllShiny_Lv4.sav`。
+> - 修复图鉴 Info 在“仅见过、未捕获”条目不显示身高体重与描述的问题；208 种图鉴 Info 现在都显示立绘、文字和描述。
+> - 修复重复打开图鉴 Info 时顶部物种名/分类/身高体重标签丢失（字形缓存失效钩子）。
+> - 修复 Start → 宝可梦 → 换取/状态 状态页的立绘、文字和技能页首个 PP 标签缺失；208 种逐只验证通过。
 > - 修复图鉴 Info 面板的精灵、标签和身高体重显示损坏。
 > - 修复战斗开场「出发小火龙!」的名字重复和 HUD 名字被覆盖，能力变化文本改为中文并去掉英文前缀。
 > - 补全/纠正招式名与 208 个物种名，重排图鉴「信息/叫声/分布/退出」标签。
@@ -38,7 +42,7 @@
 运行时字库与构建规模（最终构建）：
 
 - 正常 16×16 字库：1,920 字；紧凑 8×8 字库：767 字
-- 文本/数据 payload：4,012 段
+- 文本/数据 payload：4,014 段
 - 字形容量：2,822；最大字形 ID：2,815
 - 正常字库、紧凑字库、payload 全部无溢出；无 UI 编码失败
 
@@ -62,6 +66,8 @@
 - 动态字形使用 CGB VRAM bank 1 的属性/字符块；文本引擎维护字形标记（glyph markers），用于滚动时同步窗口属性。
 - 缓存重置分层：`CN_DONE`/`CN_PROMPT` 仅设置 `CACHE_STALE` 与 `BOX_CLEAR_FLAG`，等下一个文本框清除时再重置；`CN_CACHE_RESET_KEEP_TOP`（bank `0x3D:$4B00`）扫描顶部 12 行 marker 与 tilemap，保留仍在屏幕上的字形缓存条目，并把分配游标推到占用瓦片之外，防止战斗 HUD 名字、图鉴标签等被新文本覆盖。
 - 图鉴面板修复：`ShowPokedexDataInternal` 的描述调用改为 ROM0 `$00A6` 跳板；跳板在 `$1A69` 打印描述前切到 bank `0x3D` 执行 `CN_FIX_DEX_ATTRS`，恢复 `rSVBK` 后再切回 bank `0x10` 调用 `$1A69`；`CN_DEXEND` 仍调用一次兜底。
+- 图鉴 Info 缓存失效：`ShowPokedexDataInternal` 的首个 tilemap 填充调用（bank `0x10:$431A`）改为 ROM0 `$002F` 跳板；跳板将 `CACHE_FLAG` 置 0 后跳回 `$447E`，避免第二次打开时复用已被覆盖的顶部标签字形瓦片。
+- 宝可梦状态页：`StatusScreen` 入口的 `CALL $22AE` 改为 bank `0x04` 缓存失效桥；`StatusScreen2` 结束等待前运行 PP 标签属性修复（清除 row 10/12/14/16、col 11-12 四组 PP 标签的 VRAM bank bit3）。
 - 关键控制码处理：
   - `CN_NEXT` 按 `hUILayoutFlags` 的行距前进 20/40 字节；
   - `CN_PAGE` 等待按键、清除 4 行×18 列的文本框、重置字形缓存并对齐到第 13 行；
@@ -89,11 +95,24 @@ python -X utf8 scripts/build_full.py
 ```text
 prompt-block overflows 0
 blocks4 overflows 0
-normal glyph chars 1920 compact chars 767 payloads 4012
+normal glyph chars 1920 compact chars 767 payloads 4014
 new-block payload overflows 0
 glyph capacity 2822 max glyph id 2815
 wrote ...\Ducumon PA Normal v1d0d2_CHS.gbc 1048576
 ```
+
+### 2.4 全物种闪光存档
+
+仓库提供 `saves/Ducumon_PA_Normal_v1d0d2_CHS_AllShiny_Lv4.sav`（32768 字节，SHA-256 `9FD4207F53D92487BD09E992ECD0951270E4A6A53B49D69AA112BDEE885E8D6D`）。该存档基于原存档生成：
+
+- 208 种游戏内宝可梦全部放入 PC 盒 1-11（盒 1-10 各 20 只，盒 11 为 8 只），全部为 4 级；
+- 每只按属性配置 2-3 个招式（含叫声），保证状态页技能页有内容；
+- 图鉴 208 种全部设为“见过 / 拥有”；
+- 闪光按 Gen2 的 DV 条件写入（攻击 15、防御 10、速度 10、特殊 10，HP DV 8）；Gen1 存档本身没有独立的闪光位，这是数据层的表示；
+- 当前盒为 1 号盒；盒子初始化标志、盒区 bank 2/3 的整盒校验与各盒校验、主存档校验和均已更新；
+- 原队伍 6 只保持不变。
+
+使用：把该文件复制为与 ROM 同名、扩展名为 `.sav` 的文件（例如 `Ducumon PA Normal v1d0d2_CHS.sav`），放进所用模拟器的存档目录；或者用 VBA-M / Gambatte / BGB 的存档管理载入。
 
 ## 3. 关键问题与修复记录
 
@@ -167,6 +186,21 @@ wrote ...\Ducumon PA Normal v1d0d2_CHS.gbc 1048576
 15. **剧情文本校正**
     - Oak 实验室 block 938 中的「关都的库尔特」按原文改为「城都的库尔特」。
 
+16. **图鉴 Info“仅见过”条目不显示身高体重与描述**
+    - 现象：存档中只见过、尚未捕获的杰尼龟等条目，图鉴 Info 的精灵破碎，蓝色描述框空白。
+    - 根因：`ShowPokedexDataInternal` 在 bank `0x10:$43C7` 保留原版 `LD A,C; AND A; JP Z,$442D` 所有权分支；C=0 时直接跳到等待按键，跳过身高体重、描述和描述前的 `CN_FIX_DEX_ATTRS` 修复。
+    - 修复：将 `$43C9` 的三字节 `JP Z` 改为 `00 00 00`；所有“见过”的条目都会走完整面板与描述钩子。208 种图鉴 Info 的立绘/文字检查通过（见 §4）。
+
+17. **重复打开图鉴 Info 后顶部名称/标签丢失**
+    - 现象：第一次打开完整，退出后再次打开同一图鉴 Info，物种名、分类、身高/体重标签消失，描述和精灵仍在。
+    - 根因：图鉴 Info 每次进入都会重载字体/精灵数据；中文引擎在上一次屏幕留下的 `CACHE_FLAG` 仍为有效状态，绘制顶部标签时复用了已经被覆盖的字形瓦片。
+    - 修复：在 bank `0x10:$431A` 的首个 tilemap 填充调用处改走 ROM0 `$002F` 跳板；跳板置 `CACHE_FLAG=0` 后跳回 `$447E`，下一次字形绘制会重新初始化缓存与顶部 marker。连续第二、第三次打开已复测正常。
+
+18. **宝可梦状态页立绘、文字与第一个 PP 标签缺失**
+    - 现象：从 Start → 宝可梦选择精灵进入状态页后，第一页精灵出现白块，攻击/防御/速度/特攻等标签缺字，ID/训练家数字乱码；第二页招式页第一个 `PP` 标签不显示。
+    - 根因：上一屏遗留的顶部 glyph marker 给状态页精灵/文字单元写入 VRAM bank1 属性；第二页的 PP 标签使用 tile `$72`，第一组 PP 单元保留了上一页的 bank1 位。
+    - 修复：StatusScreen 入口的 `CALL $22AE` 改走 bank `0x04` 缓存失效桥（先清缓存、再跳回 `$22AE`）；StatusScreen2 的结束等待调用改走 PP 标签属性修复例程，在 VBlank 清除 row 10/12/14/16、col 11-12 的 bank1 位。208 种状态页第一页/技能页均已遍历验证。
+
 ## 4. 验证
 
 验证环境：PyBoy（GBC 模式，`window='null'`、`sound_emulated=False`、`sgb_border=False`）。
@@ -190,6 +224,9 @@ wrote ...\Ducumon PA Normal v1d0d2_CHS.gbc 1048576
 - 标题/图鉴/背包/状态/对话页面均能显示中文，未观察到卡死或字形撕裂。
 - 图鉴 Info 的数字/标签属性检查通过（数字走 bank0，标签与单位走 bank1，数字区 marker 清零）；
 - 名称表逐项 `@` 终止、GetName 扫描与终结点索引一致。
+- 全 208 种图鉴 Info 自动遍历：208/208 打开成功，立绘非空、顶部文字存在，208/208 的精灵单元格没有 VRAM bank1 属性污染；部分长描述会自然分页到第二/第三页。
+- 全 208 种宝可梦状态页自动遍历：通过 Start → 宝可梦逐个进入状态页第一页和第二页（技能页）；208/208 立绘、能力/ID/训练家文字、技能名和 PP 标签均完整；有野外技能（如挖洞）的物种会先经过野外技能菜单，再选状态。
+- 全物种存档在 PyBoy 中正常加载：继续游戏摘要显示图鉴 208，图鉴列表显示“见 208 / 有 208”，原队伍保留；盒区格式和 bank 2/3 校验和已由生成脚本自检。
 
 截图：
 
@@ -206,6 +243,14 @@ wrote ...\Ducumon PA Normal v1d0d2_CHS.gbc 1048576
 ![战斗菜单：右列光标](docs/battle_menu_right.png)
 
 ![图鉴 Info 修复](docs/dex_info_fixed.png)
+
+![图鉴 208（全物种存档）](docs/all_dex_208.png)
+
+![图鉴 Info 再次打开：顶部文字正常](docs/dex_info_reopen_fixed.png)
+
+![状态页立绘与文字修复](docs/summary_fixed.png)
+
+![状态页技能页：PP 标签齐全](docs/summary_moves_fixed.png)
 
 ![战斗开场：出发小火龙](docs/battle_go.png)
 
@@ -241,9 +286,15 @@ docs/
   battle_menu.png
   battle_menu_right.png
   dex_info_fixed.png
+  all_dex_208.png
+  dex_info_reopen_fixed.png
+  summary_fixed.png
+  summary_moves_fixed.png
   battle_go.png
   stat_message.png
   stat_message2.png
+saves/
+  Ducumon_PA_Normal_v1d0d2_CHS_AllShiny_Lv4.sav   208 种 4 级闪光存档（32768 字节）
 ```
 
 ## 7. 复现所需材料（未随仓库提供）
@@ -267,4 +318,4 @@ docs/
 - ASCII/原版字模参考：pret/pokered
 - 紧凑 8×8 字形：Fusion Pixel 8px 字体
 
-本仓库只包含汉化方法、引擎代码、脚本和少量验证截图；游戏 ROM 本身及完整翻译文本不在此发布。
+本仓库只包含汉化方法、引擎代码、脚本、少量验证截图和一份全物种存档；游戏 ROM 本身及完整翻译文本不在此发布。

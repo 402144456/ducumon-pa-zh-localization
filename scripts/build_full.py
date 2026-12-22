@@ -433,6 +433,24 @@ payloads.append((0x40169,0x4016B,bytes([0xA5,0x42]),'dex_ui_own_ptr'))
 payloads.append((0x40172,0x40174,bytes([0xA8,0x42]),'dex_ui_title_ptr'))
 payloads.append((0x4017B,0x4017D,bytes([0xB1,0x42]),'dex_ui_menu_ptr'))
 
+# Original Pokedex Info skips height/weight/description for species that are
+# only seen (not owned).  Show the full panel for every seen species too, so
+# the description box is populated and the glyph/marker repair at the
+# description call runs for all entries (including Squirtle and seen-only
+# Johto species).  NOP the "JP Z, waitForButtonPress" ownership branch at
+# bank $10:$43C9.
+if rom[0x403C9:0x403CC] != bytes.fromhex('CA2D44'):
+    raise SystemExit('unexpected Pokedex ownership branch bytes')
+payloads.append((0x403C9,0x403CC,b'\x00\x00\x00','pokedex_show_seen_info'))
+
+# The Pokedex Info screen replaces the font/sprite VRAM on every visit.  Route
+# its first tilemap-fill call through a tiny ROM0 stub that invalidates the
+# Chinese glyph cache, so a second visit reloads its name/category/labels
+# instead of reusing glyph tiles whose contents were overwritten off-screen.
+if rom[0x4031A:0x4031D] != bytes.fromhex('CD7E44'):
+    raise SystemExit('unexpected Pokedex tilemap-fill call bytes')
+payloads.append((0x4031A,0x4031D,b'\xCD\x2F\x00','pokedex_cache_invalidate'))
+
 # Battle send-out phrase "Go! ".  The original far string is "Go! @" at
 # 0x89EFE.  The five-byte slot holds four characters plus its own
 # terminator; "出发" plus @ is exactly five bytes and keeps the following

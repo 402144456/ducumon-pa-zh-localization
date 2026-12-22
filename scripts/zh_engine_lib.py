@@ -33,7 +33,7 @@ def apply_engine(rom):
     hook = eng[0x3ED1:0x4000]
     rom[0x3ED1:0x3ED1+len(hook)] = hook
     # Small ROM0 code caves: new-text-block row shift and <LINE> handling.
-    for addr, length in ((0x0028, 0x08), (0x0068, 0x08), (0x0070, 0x0D), (0x0080, 0x20), (0x00A0, 0x1D), (0x11C8, 0x08), (0x11D0, 0x0F)):
+    for addr, length in ((0x0028, 0x07), (0x002F, 0x11), (0x0068, 0x08), (0x0070, 0x0D), (0x0080, 0x20), (0x00A0, 0x1D), (0x11C8, 0x08), (0x11D0, 0x0F)):
         if any(rom[addr:addr+length]):
             raise ValueError(f'ROM0 cave at {addr:#06x} is not empty')
         rom[addr:addr+length] = eng[addr:addr+length]
@@ -116,6 +116,38 @@ def apply_engine(rom):
     if rom[0x101DF:0x101E2] != bytes([0xCD, 0xBF, 0x36]):
         raise ValueError('unexpected status screen wait-button call bytes')
     rom[0x101E0:0x101E2] = bytes([statusfix[1] & 0xFF, statusfix[1] >> 8])
+    # Invalidate the glyph cache at the start of the status screen, before its
+    # name/category/height-weight labels and sprite are drawn.
+    status_cache = syms['CN_STATUS_CACHE_INVALIDATE']
+    status_cache_end = syms['CN_STATUS_CACHE_INVALIDATE_END']
+    if status_cache[0] != 0x04 or status_cache_end[0] != 0x04:
+        raise ValueError('status cache hook is not in bank 4')
+    sc_src = status_cache[0] * 0x4000 + (status_cache[1] - 0x4000)
+    sc_len = status_cache_end[1] - status_cache[1]
+    if sc_len <= 0:
+        raise ValueError('empty status cache hook')
+    if any(rom[sc_src:sc_src + sc_len]):
+        raise ValueError('bank 4 status cache cave is not empty')
+    rom[sc_src:sc_src + sc_len] = eng[sc_src:sc_src + sc_len]
+    if rom[0x100A8:0x100AB] != bytes([0xCD, 0xAE, 0x22]):
+        raise ValueError('unexpected status screen update-sprites call bytes')
+    rom[0x100A9:0x100AB] = bytes([status_cache[1] & 0xFF, status_cache[1] >> 8])
+    # The second summary page's PP labels (tile $72) can keep a stale bank bit;
+    # clear it on the four PP-label rows without touching dynamic glyph cells.
+    status2 = syms['CN_STATUS2_ATTR_FIX']
+    status2_end = syms['CN_STATUS2_ATTR_FIX_END']
+    if status2[0] != 0x04 or status2_end[0] != 0x04:
+        raise ValueError('status2 attr fix is not in bank 4')
+    s2_src = status2[0] * 0x4000 + (status2[1] - 0x4000)
+    s2_len = status2_end[1] - status2[1]
+    if s2_len <= 0:
+        raise ValueError('empty status2 attr fix')
+    if any(rom[s2_src:s2_src + s2_len]):
+        raise ValueError('bank 4 status2 attr cave is not empty')
+    rom[s2_src:s2_src + s2_len] = eng[s2_src:s2_src + s2_len]
+    if rom[0x10413:0x10416] != bytes([0xCD, 0xBF, 0x36]):
+        raise ValueError('unexpected second status screen wait call bytes')
+    rom[0x10414:0x10416] = bytes([status2[1] & 0xFF, status2[1] >> 8])
     # Overlay per-cell glyph attributes into the overworld window-attribute
     # update path.  The routine lives in the unused tail of bank 2C; hook the
     # common exit of the window attribute preparation routine.
